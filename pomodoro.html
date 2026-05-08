@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>番茄时钟</title>
+<style>
+  :root {
+    --work: #e74c3c;
+    --work-bg: #fdf0ef;
+    --break: #27ae60;
+    --break-bg: #edf7f0;
+    --ring: #e0e0e0;
+    --text: #2c3e50;
+    --sub: #7f8c8d;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #fafafa;
+    display: flex; justify-content: center; align-items: center;
+    min-height: 100vh; user-select: none; -webkit-user-select: none;
+  }
+  .card {
+    background: #fff;
+    border-radius: 24px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.08);
+    padding: 48px 56px;
+    text-align: center;
+    max-width: 400px; width: 90%;
+  }
+  h1 {
+    font-size: 22px; font-weight: 600; color: var(--text);
+    margin-bottom: 4px; letter-spacing: 1px;
+  }
+  .mode-badge {
+    display: inline-block; font-size: 12px; font-weight: 600;
+    padding: 4px 14px; border-radius: 20px; margin-bottom: 28px;
+    letter-spacing: 0.5px; transition: all 0.3s;
+  }
+  .mode-badge.work { background: var(--work-bg); color: var(--work); }
+  .mode-badge.break { background: var(--break-bg); color: var(--break); }
+
+  .ring-wrap { position: relative; width: 240px; height: 240px; margin: 0 auto 36px; }
+  canvas { width: 240px; height: 240px; }
+  .time-display {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    justify-content: center; align-items: center;
+  }
+  .time-display .mmss {
+    font-size: 56px; font-weight: 700; color: var(--text);
+    font-variant-numeric: tabular-nums; letter-spacing: -1px;
+  }
+  .time-display .label {
+    font-size: 13px; color: var(--sub); margin-top: 2px;
+  }
+
+  .controls { display: flex; gap: 12px; justify-content: center; margin-bottom: 28px; }
+  button {
+    border: none; border-radius: 14px; padding: 12px 28px;
+    font-size: 15px; font-weight: 600; cursor: pointer;
+    transition: all 0.15s; letter-spacing: 0.5px;
+  }
+  button:active { transform: scale(0.96); }
+  .btn-primary { background: var(--work); color: #fff; min-width: 110px; }
+  .btn-primary:hover { filter: brightness(1.08); }
+  .btn-secondary { background: #f0f0f0; color: var(--text); }
+  .btn-secondary:hover { background: #e4e4e4; }
+
+  .stats { display: flex; justify-content: center; gap: 32px; }
+  .stat { text-align: center; }
+  .stat .num { font-size: 28px; font-weight: 700; color: var(--text); }
+  .stat .unit { font-size: 11px; color: var(--sub); margin-top: 2px; }
+
+  .settings-row { display: flex; gap: 8px; justify-content: center; margin-top: 24px; align-items: center; }
+  .settings-row label { font-size: 12px; color: var(--sub); }
+  .settings-row input[type=number] {
+    width: 48px; border: 1px solid #ddd; border-radius: 8px;
+    padding: 4px 6px; font-size: 13px; text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (max-width: 480px) {
+    .card { padding: 32px 24px; }
+    .ring-wrap { width: 200px; height: 200px; }
+    .ring-wrap canvas { width: 200px; height: 200px; }
+    .time-display .mmss { font-size: 44px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <h1>番茄时钟</h1>
+  <span class="mode-badge work" id="modeBadge">专注</span>
+
+  <div class="ring-wrap">
+    <canvas id="ring" width="480" height="480"></canvas>
+    <div class="time-display">
+      <span class="mmss" id="timer">25:00</span>
+      <span class="label" id="phaseLabel">工作时间</span>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button class="btn-primary" id="btnStart">开始</button>
+    <button class="btn-secondary" id="btnReset">重置</button>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><span class="num" id="sessionCount">0</span><p class="unit">完成番茄</p></div>
+    <div class="stat"><span class="num" id="totalTime">0</span><p class="unit">总专注（分）</p></div>
+  </div>
+
+  <div class="settings-row">
+    <label>专注</label><input type="number" id="workMin" value="25" min="1" max="120">
+    <label>休息</label><input type="number" id="breakMin" value="5" min="1" max="60">
+  </div>
+</div>
+
+<script>
+const ring = document.getElementById('ring');
+const ctx = ring.getContext('2d');
+const timerEl = document.getElementById('timer');
+const phaseLabel = document.getElementById('phaseLabel');
+const modeBadge = document.getElementById('modeBadge');
+const btnStart = document.getElementById('btnStart');
+const btnReset = document.getElementById('btnReset');
+const sessionCountEl = document.getElementById('sessionCount');
+const totalTimeEl = document.getElementById('totalTime');
+const workInput = document.getElementById('workMin');
+const breakInput = document.getElementById('breakMin');
+
+let workSeconds = 25 * 60;
+let breakSeconds = 5 * 60;
+let total = workSeconds;
+let remaining = workSeconds;
+let isWork = true;
+let running = false;
+let timerId = null;
+let sessions = 0;
+let totalMinutes = 0;
+
+function format(sec) {
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+}
+
+function drawRing() {
+  const r = 200, cx = 240, cy = 240, lw = 14;
+  ctx.clearRect(0, 0, 480, 480);
+  const color = isWork ? 'var(--work)' : 'var(--break)';
+  const bg = '#ececec';
+
+  // bg track
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0.75 * Math.PI, 2.25 * Math.PI);
+  ctx.strokeStyle = bg;
+  ctx.lineWidth = lw;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  // progress
+  const pct = 1 - remaining / total;
+  const endAngle = 0.75 * Math.PI + pct * 1.5 * Math.PI;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0.75 * Math.PI, endAngle);
+  ctx.strokeStyle = isWork ? '#e74c3c' : '#27ae60';
+  ctx.lineWidth = lw;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+}
+
+function updateUI() {
+  timerEl.textContent = format(remaining);
+  drawRing();
+  document.title = `${format(remaining)} - 番茄时钟`;
+  phaseLabel.textContent = isWork ? '工作时间' : '休息时间';
+  modeBadge.textContent = isWork ? '专注' : '休息';
+  modeBadge.className = 'mode-badge ' + (isWork ? 'work' : 'break');
+  btnStart.style.background = isWork ? 'var(--work)' : 'var(--break)';
+}
+
+function tick() {
+  if (remaining <= 0) {
+    clearInterval(timerId);
+    running = false;
+    btnStart.textContent = '开始';
+    notify();
+    if (isWork) {
+      sessions++;
+      totalMinutes += Math.floor(workSeconds / 60);
+      sessionCountEl.textContent = sessions;
+      totalTimeEl.textContent = totalMinutes;
+    }
+    switchMode();
+    return;
+  }
+  remaining--;
+  updateUI();
+}
+
+function switchMode() {
+  isWork = !isWork;
+  total = isWork ? workSeconds : breakSeconds;
+  remaining = total;
+  updateUI();
+}
+
+function notify() {
+  const msg = isWork ? '休息一下吧！' : '开始专注！';
+  if (Notification.permission === 'granted') {
+    new Notification('番茄时钟', { body: msg, icon: '🍅' });
+  }
+}
+
+function startPause() {
+  if (running) {
+    clearInterval(timerId);
+    running = false;
+    btnStart.textContent = '继续';
+    return;
+  }
+  if (Notification.permission === 'default') Notification.requestPermission();
+  running = true;
+  btnStart.textContent = '暂停';
+  timerId = setInterval(tick, 1000);
+}
+
+function reset() {
+  clearInterval(timerId);
+  running = false;
+  isWork = true;
+  workSeconds = Math.max(1, parseInt(workInput.value) || 25) * 60;
+  breakSeconds = Math.max(1, parseInt(breakInput.value) || 5) * 60;
+  total = workSeconds;
+  remaining = total;
+  btnStart.textContent = '开始';
+  updateUI();
+}
+
+btnStart.addEventListener('click', startPause);
+btnReset.addEventListener('click', reset);
+workInput.addEventListener('change', reset);
+breakInput.addEventListener('change', reset);
+
+// keyboard: space to start/pause, r to reset
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.code === 'Space') { e.preventDefault(); startPause(); }
+  if (e.code === 'KeyR') reset();
+});
+
+updateUI();
+</script>
+</body>
+</html>
